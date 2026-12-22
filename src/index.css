@@ -1,0 +1,82 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --gs-bg: #004b59;
+    --gs-bg-deep: #00414e;
+    --gs-card: #3b818f;
+    --gs-card-hover: #46909f;
+    --gs-card-active: #4c9ba9;
+    --gs-divider: rgba(98, 178, 192, 0.55);
+    --gs-power: #034956;
+    --gs-shield: #387f8d;
+    --gs-text: #ffffff;
+    --gs-text-soft: rgba(235, 246, 248, 0.82);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: var(--gs-bg);
+    color: var(--gs-text);
+    font-family: var(--font-sans);
+  }
+
+  body {
+    overflow: hidden;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom teal scrollbar matching the mockup */
+.teal-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #54a2b0 rgba(3, 63, 75, 0.35);
+}
+
+.teal-scroll::-webkit-scrollbar {
+  width: 14px;
+}
+
+.teal-scroll::-webkit-scrollbar-track {
+  background: rgba(1, 56, 66, 0.35);
+  border: 1px solid rgba(90, 171, 185, 0.45);
+  border-radius: 9999px;
+  margin: 8px 0;
+}
+
+.teal-scroll::-webkit-scrollbar-thumb {
+  background: #5aa6b4;
+  border-radius: 9999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  min-height: 44px;
+}
+
+.teal-scroll::-webkit-scrollbar-thumb:hover {
+  background: #77bcc8;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

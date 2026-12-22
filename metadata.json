@@ -1,0 +1,6 @@
+{
+  "name": "GateShift VPN",
+  "description": "Windows 11 dark-mode VPN Gate monitor that fetches OpenVPN configs in the background, probes live latency, sorts locations from fastest to slowest, and connects in one tap.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
