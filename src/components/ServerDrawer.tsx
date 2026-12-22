@@ -13,6 +13,7 @@ interface ServerDrawerProps {
   onDownloadOvpn: (server: VpnServerSummary) => void;
   onSinglePing: (server: VpnServerSummary) => Promise<void>;
   onCopyText: (text: string, label: string) => void;
+  resolveStaticDetails?: (server: VpnServerSummary) => Promise<VpnServerDetails | null>;
 }
 
 export function ServerDrawer({
@@ -24,6 +25,7 @@ export function ServerDrawer({
   onDownloadOvpn,
   onSinglePing,
   onCopyText,
+  resolveStaticDetails,
 }: ServerDrawerProps) {
   const [details, setDetails] = useState<VpnServerDetails | null>(null);
   const [loading, setLoading] = useState(false);
@@ -37,9 +39,17 @@ export function ServerDrawer({
     }
     let cancelled = false;
     setLoading(true);
-    fetch(`/api/servers/${encodeURIComponent(server.id)}/details`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: VpnServerDetails | null) => {
+
+    const loadDetails = async () => {
+      if (resolveStaticDetails) {
+        return await resolveStaticDetails(server);
+      }
+      const res = await fetch(`/api/servers/${encodeURIComponent(server.id)}/details`);
+      return res.ok ? ((await res.json()) as VpnServerDetails) : null;
+    };
+
+    loadDetails()
+      .then((data) => {
         if (!cancelled) setDetails(data);
       })
       .catch(() => {
@@ -51,7 +61,7 @@ export function ServerDrawer({
     return () => {
       cancelled = true;
     };
-  }, [server?.id]);
+  }, [server?.id, resolveStaticDetails]);
 
   useEffect(() => {
     if (!server) return;

@@ -1,0 +1,56 @@
+name: Build MVPN Windows App (.exe)
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Export MVPN C# source and icon
+        run: npx tsx scripts/export-windows.ts build
+
+      - name: Compile 64-bit MVPN.exe
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "csc.exe not found at $csc" }
+          & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ `
+            /win32icon:build\MVPN.ico `
+            /out:build\MVPN.exe `
+            /reference:System.dll `
+            /reference:System.Core.dll `
+            /reference:System.Drawing.dll `
+            /reference:System.Windows.Forms.dll `
+            /reference:System.Web.Extensions.dll `
+            build\MVPN.cs
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path build\MVPN.exe)) {
+            throw "MVPN.exe compilation failed"
+          }
+
+      - name: Upload MVPN Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MVPN-Windows11
+          path: |
+            build/MVPN.exe
+            build/MVPN-Windows11-Setup.cmd
+            build/MVPN.cs

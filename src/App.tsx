@@ -9,10 +9,16 @@ import { CountryFlag } from './components/CountryFlag';
 import { ServerDrawer } from './components/ServerDrawer';
 import { ToastStack, type ToastItem } from './components/Toast';
 import { shortenCountryName, triggerFileDownload } from './utils/format';
+import {
+  fetchStaticRelayPool,
+  resolveStaticServerDetails,
+  type StaticServerEntry,
+} from './services/staticVpnFallback';
 
 type QuickFilter = 'all' | 'udp' | 'tcp' | 'fast';
 
-const MVPN_LOGO_URL = '/assets/aistudio/Build__Logo___1__f13aa236.png';
+const BASE_URL = import.meta.env.BASE_URL || '/';
+const MVPN_LOGO_URL = `${BASE_URL}assets/aistudio/Build__Logo___1__f13aa236.png`;
 
 const INITIAL_SCAN: ScanStatus = {
   state: 'fetching',
@@ -104,6 +110,8 @@ export default function App() {
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [showAppModal, setShowAppModal] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
+  const [staticMode, setStaticMode] = useState(false);
+  const staticEntriesRef = useRef<Map<string, StaticServerEntry>>(new Map());
 
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastIdRef = useRef(1);
@@ -120,36 +128,55 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
+  const loadStaticPool = useCallback(async () => {
+    const result = await fetchStaticRelayPool();
+    staticEntriesRef.current = result.entries;
+    setServers(result.servers);
+    setScan(result.scan);
+  }, []);
+
   const fetchServers = useCallback(async () => {
     try {
       const response = await fetch('/api/servers');
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const contentType = response.headers.get('content-type') || '';
+      if (!response.ok || !contentType.includes('application/json')) {
+        throw new Error(`HTTP ${response.status}`);
+      }
       const data: ServersApiResponse = await response.json();
+      setStaticMode(false);
       setServers(data.servers);
       setScan(data.scan);
     } catch {
-      // keep previous list visible if poll briefly drops
+      // Static host (e.g. GitHub Pages): fall back seamlessly to CORS-enabled jsDelivr VPN mirror
+      setStaticMode(true);
+      await loadStaticPool();
     } finally {
       setInitialLoading(false);
     }
-  }, []);
+  }, [loadStaticPool]);
 
   useEffect(() => {
     void fetchServers();
   }, [fetchServers]);
 
   useEffect(() => {
+    if (staticMode) return;
     const isBusy = scan.state === 'fetching' || scan.state === 'probing';
     const intervalMs = isBusy ? 2500 : 30_000;
     const timer = window.setInterval(() => {
       void fetchServers();
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [scan.state, fetchServers]);
+  }, [scan.state, staticMode, fetchServers]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
     try {
+      if (staticMode) {
+        await loadStaticPool();
+        notify('info', 'Relays refreshed', 'Loaded latest verified OpenVPN pool.');
+        return;
+      }
       const res = await fetch('/api/refresh', { method: 'POST' });
       const data = await res.json();
       if (res.status === 429) {
@@ -163,13 +190,33 @@ export default function App() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [fetchServers, notify]);
+  }, [fetchServers, loadStaticPool, notify, staticMode]);
 
   const handleDownloadOvpn = useCallback(
-    (server: VpnServerSummary) => {
+    async (server: VpnServerSummary) => {
       const shortName = shortenCountryName(server.countryLong, server.countryShort);
-      const url = `/api/servers/${encodeURIComponent(server.id)}/ovpn`;
       const name = `mvpn-${server.countryShort.toLowerCase()}-${server.ip}-${server.port}.ovpn`;
+
+      if (staticMode) {
+        const entry = staticEntriesRef.current.get(server.id);
+        const details = entry ? await resolveStaticServerDetails(entry) : null;
+        if (!details) {
+          notify('error', 'Could not fetch .ovpn config');
+          return;
+        }
+        const blob = new Blob([details.sanitizedConfig], { type: 'application/x-openvpn-profile' });
+        const blobUrl = URL.createObjectURL(blob);
+        triggerFileDownload(blobUrl, name);
+        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        notify(
+          'success',
+          'MVPN profile downloaded',
+          `${shortName} (${server.ip}) · Full tunnel, IPv6 blocked, DNS 1.1.1.1`
+        );
+        return;
+      }
+
+      const url = `/api/servers/${encodeURIComponent(server.id)}/ovpn`;
       triggerFileDownload(url, name);
       notify(
         'success',
@@ -177,7 +224,7 @@ export default function App() {
         `${shortName} (${server.ip}) · Full tunnel, IPv6 blocked, DNS 1.1.1.1`
       );
     },
-    [notify]
+    [notify, staticMode]
   );
 
   const handleConnect = useCallback(
@@ -189,7 +236,7 @@ export default function App() {
         return;
       }
       setActiveServerId(server.id);
-      handleDownloadOvpn(server);
+      void handleDownloadOvpn(server);
     },
     [activeServerId, handleDownloadOvpn, notify]
   );
@@ -201,6 +248,14 @@ export default function App() {
 
   const handleSinglePing = useCallback(
     async (server: VpnServerSummary) => {
+      if (staticMode) {
+        notify(
+          'info',
+          'Static browser preview',
+          'Live TCP socket pinging runs inside the Windows 11 MVPN app or Node server.'
+        );
+        return;
+      }
       try {
         const res = await fetch(`/api/servers/${encodeURIComponent(server.id)}/ping`, {
           method: 'POST',
@@ -225,7 +280,7 @@ export default function App() {
         notify('error', 'Ping failed');
       }
     },
-    [notify]
+    [notify, staticMode]
   );
 
   const handleCopyText = useCallback(
@@ -241,18 +296,27 @@ export default function App() {
   );
 
   const handleDownloadWindowsApp = useCallback(() => {
-    triggerFileDownload('/api/windows/MVPN-Setup.cmd', 'MVPN-Windows11-Setup.cmd');
+    const url = staticMode
+      ? `${BASE_URL}downloads/MVPN-Windows11-Setup.cmd`
+      : '/api/windows/MVPN-Setup.cmd';
+    triggerFileDownload(url, 'MVPN-Windows11-Setup.cmd');
     notify(
       'success',
       'Downloaded MVPN for Windows 11',
       'Double-click to compile MVPN.exe with your logo, verified IP check, and live search.'
     );
-  }, [notify]);
+  }, [notify, staticMode]);
 
   const handleDownloadSource = useCallback(() => {
-    triggerFileDownload('/api/windows/MVPN.cs', 'MVPN.cs');
+    const url = staticMode ? `${BASE_URL}downloads/MVPN.cs` : '/api/windows/MVPN.cs';
+    triggerFileDownload(url, 'MVPN.cs');
     notify('info', 'Downloaded MVPN.cs source');
-  }, [notify]);
+  }, [notify, staticMode]);
+
+  const resolveStaticDetails = useCallback(async (server: VpnServerSummary) => {
+    const entry = staticEntriesRef.current.get(server.id);
+    return entry ? await resolveStaticServerDetails(entry) : null;
+  }, []);
 
   const activeServer = useMemo(
     () => (activeServerId ? servers.find((s) => s.id === activeServerId) ?? null : null),
@@ -655,6 +719,7 @@ export default function App() {
         onDownloadOvpn={handleDownloadOvpn}
         onSinglePing={handleSinglePing}
         onCopyText={handleCopyText}
+        resolveStaticDetails={staticMode ? resolveStaticDetails : undefined}
       />
 
       <ToastStack toasts={toasts} onDismiss={dismissToast} />
